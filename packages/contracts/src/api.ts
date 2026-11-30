@@ -151,7 +151,7 @@ export const V1: V1Op[] = [
   write("create_recurring_invoice", comingIn.createRecurring, "Set up an invoice that repeats on a schedule"),
   write("update_recurring_invoice", comingIn.updateRecurring, "Change a repeating invoice (send every field: it replaces them)"),
   write("pause_recurring_invoice", comingIn.pauseRecurring, "Pause a repeating invoice (active: false) or start it again (active: true)"),
-  write("run_recurring_invoice", comingIn.runRecurring, "Make the next invoice from a repeating invoice now"),
+  write("run_recurring_invoice", comingIn.runRecurring, "Make the next invoice from a repeating invoice now. In send mode it is issued and emailed to the customer straight away", { destructive: true }),
 
   write("create_supplier", goingOut.createSupplier, "Add a supplier"),
   write("update_supplier", goingOut.updateSupplier, "Change a supplier's details (send every field: it replaces them)"),

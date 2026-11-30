@@ -12,7 +12,7 @@ import { invoke } from "./v1";
 const INSTRUCTIONS = `BillingEase keeps the books for a small business in the UK, Sri Lanka or the United States.
 - Money is always in whole minor units (pence or cents): 1240 means 12.40. Dates are YYYY-MM-DD.
 - Start with whoami to see the business, its country and currency, and what this connection may do (its scopes). You only see the tools those scopes allow.
-- books:write tools change the books straight away, as the person who connected you. Confirm with the person before anything that emails their customer (issue_invoice with email: true, email_invoice, send_reminder, send_quote with email: true) or voids something. Nothing here can delete.
+- books:write tools change the books straight away, as the person who connected you. Confirm with the person before anything that emails their customer (issue_invoice with email: true, email_invoice, send_reminder, send_quote with email: true, run_recurring_invoice in send mode) or voids something. Nothing here can delete.
 - A new invoice is a draft: create_invoice, then issue_invoice to number it and send it. update_ tools replace every field, so get the record first and send it back whole with your change.
 - To get paid: record_payment on the invoice. To nudge a customer about a late invoice: send_reminder. download_invoice_pdf gives the PDF the customer sees.
 - The propose_ tools never change the books. Each makes a suggestion the owner approves, changes or turns down in BillingEase. Say so when you use them, and don't claim something was recorded until get_proposal shows it applied.

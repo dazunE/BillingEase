@@ -388,6 +388,7 @@ describe("books:write: creating, sending and updating directly", () => {
     expect(writerTools.some((n) => /delete|remove/.test(n))).toBe(false);
     const tools = (await mcpCall(writer, "tools/list")).result.tools as { name: string; annotations: Record<string, boolean> }[];
     expect(tools.find((x) => x.name === "void_invoice")!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(tools.find((x) => x.name === "run_recurring_invoice")!.annotations).toMatchObject({ destructiveHint: true });
     expect(tools.find((x) => x.name === "create_customer")!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     expect(tools.find((x) => x.name === "list_invoices")!.annotations).toMatchObject({ readOnlyHint: true });
 
