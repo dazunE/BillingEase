@@ -55,22 +55,26 @@ export function parseOutput(e: Endpoint, result: unknown, req: FastifyRequest) {
 }
 
 type Stored = (a: Args & { ctx: Ctx; req: FastifyRequest; reply: FastifyReply }) => Promise<unknown>;
-const handlers = new WeakMap<FastifyInstance, Map<Endpoint, Stored>>();
+/**
+ * Keyed by the app's shared `be` object, not the instance: routes registered inside a plugin
+ * (app.register) live on a child instance, which shares its parent's `be`.
+ */
+const handlers = new WeakMap<object, Map<Endpoint, Stored>>();
 
 /**
  * The handler registered for an endpoint, for the public API and the MCP server: they
  * authenticate differently (tokens, not sessions) but run exactly the same code.
  */
 export function handlerFor(app: FastifyInstance, e: Endpoint): Stored {
-  const h = handlers.get(app)?.get(e);
+  const h = handlers.get(app.be)?.get(e);
   if (!h) throw new Error(`No handler registered for ${e.method} ${e.path}`);
   return h;
 }
 
 /** Records a handler without an internal route (endpoints only the public API has). */
 export function define<E extends Endpoint>(app: FastifyInstance, e: E, handler: Handler<E>) {
-  if (!handlers.has(app)) handlers.set(app, new Map());
-  handlers.get(app)!.set(e, handler as unknown as Stored);
+  if (!handlers.has(app.be)) handlers.set(app.be, new Map());
+  handlers.get(app.be)!.set(e, handler as unknown as Stored);
 }
 
 /**

@@ -88,7 +88,7 @@ export async function authenticateToken(app: FastifyInstance, req: FastifyReques
 
 export function requireScope(reply: FastifyReply, ctx: TokenCtx, scope: ApiScope | null, surface: Surface) {
   if (scope && !ctx.token.scopes.includes(scope)) {
-    const what = scope === "books:read" ? "read the books" : "suggest changes";
+    const what = ({ "books:read": "read the books", "books:propose": "suggest changes", "books:write": "create or change records" } as const)[scope];
     throw challenge(reply, ctx.config.appUrl, surface, 403, "insufficient_scope", `This token can't ${what}. Connect again and allow it, or make a token that can.`, scope);
   }
 }

@@ -99,3 +99,72 @@ test("a script's token and an assistant's OAuth sign-in both reach the books, an
 
   expect(errors).toEqual([]);
 });
+
+test("an assistant allowed to write makes, sends and downloads an invoice; the person can allow less", async ({ page, request, context }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const email = `writer-${Date.now()}@example.com`;
+  const signUp = await (await request.post(`${API}/auth/sign-up`, { data: { name: "Ellie Harper", email, password: "correct horse battery" } })).json();
+  const biz = await (await request.post(`${API}/businesses`, {
+    headers: { authorization: `Bearer ${signUp.token}` },
+    data: { country: "uk", kind: "sole_trader", name: "Harper Studio", ownerName: "Ellie Harper", vatRegistered: false },
+  })).json();
+  await context.addCookies([{ name: "be_session", value: signUp.token, url: WEB }]);
+
+  // The consent screen: writing starts unticked, so allowing as it stands gives the rest.
+  const reg = await (await request.post(`${WEB}/oauth/register`, { data: { client_name: "Careful Assistant", redirect_uris: ["http://127.0.0.1:47124/callback"] } })).json();
+  const verifier = randomBytes(32).toString("base64url");
+  const authorize = new URL(`${WEB}/oauth/authorize`);
+  for (const [k, v] of Object.entries({ response_type: "code", client_id: reg.client_id, redirect_uri: "http://127.0.0.1:47124/callback", code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", state: "w1", resource: `${WEB}/mcp` })) {
+    authorize.searchParams.set(k, v);
+  }
+  let callback = "";
+  await page.route("http://127.0.0.1:47124/**", (route) => {
+    callback = route.request().url();
+    return route.fulfill({ status: 200, body: "ok" });
+  });
+  await page.goto(authorize.toString());
+  const write = page.getByRole("checkbox", { name: /Create, change and send records/ });
+  await expect(write).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /Read your books/ })).toBeChecked();
+  await page.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect.poll(() => callback).toContain("code=");
+  const granted = await (await request.post(`${WEB}/oauth/token`, {
+    form: { grant_type: "authorization_code", code: new URL(callback).searchParams.get("code")!, client_id: reg.client_id, redirect_uri: "http://127.0.0.1:47124/callback", code_verifier: verifier, resource: `${WEB}/mcp` },
+  })).json();
+  expect(granted.scope).toBe("books:read books:propose");
+
+  // A token that may write, used over MCP through the public address.
+  const made = await request.post(`${API}/api-access/tokens`, {
+    headers: { authorization: `Bearer ${signUp.token}`, "x-business-id": biz.id },
+    data: { name: "Agent", scopes: ["books:read", "books:write"], expiresInDays: 30 },
+  });
+  expect(made.ok()).toBe(true);
+  const token = (await made.json()).token as string;
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const res = await request.post(`${WEB}/mcp`, {
+      headers: { authorization: `Bearer ${token}`, accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-11-25" },
+      data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+    });
+    const body = await res.json();
+    expect(body.result.isError, `${name}: ${JSON.stringify(body.result.content)}`).toBeFalsy();
+    return body.result;
+  };
+  const customer = (await tool("create_customer", { name: "Ochre Café", email: "sam@ochrecafe.co.uk" })).structuredContent;
+  const draft = (await tool("create_invoice", { customerId: customer.id, issueDate: "2026-10-01", lines: [{ description: "Logo design", quantityMilli: 1000, unitPrice: 45000 }] })).structuredContent;
+  const issued = (await tool("issue_invoice", { id: draft.id, email: true })).structuredContent;
+  expect(issued).toMatchObject({ status: "sent", emailed: true });
+  const file = await tool("download_invoice_pdf", { id: draft.id });
+  expect(file.content.find((c: { type: string }) => c.type === "resource").resource.mimeType).toBe("application/pdf");
+
+  // The same PDF over REST, as a file.
+  const pdf = await request.get(`${WEB}/v1/invoices/${draft.id}/pdf`, { headers: { authorization: `Bearer ${token}` } });
+  expect(pdf.headers()["content-type"]).toBe("application/pdf");
+  expect(pdf.headers()["content-disposition"]).toContain(".pdf");
+  expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
+
+  // The owner sees it in the app.
+  await page.goto(`/app/in/invoices/${draft.id}`);
+  await expect(page.getByText("Ochre Café").first()).toBeVisible();
+  expect(errors).toEqual([]);
+});

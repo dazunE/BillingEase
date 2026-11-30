@@ -110,11 +110,15 @@ async function findClient(app: FastifyInstance, clientId: string | undefined): P
 // ---------------------------------------------------------------------------
 // The consent screen
 
-function parseScopes(scope: string | undefined): ApiScope[] | null {
-  if (!scope?.trim()) return [...ALL_SCOPES];
-  const asked = scope.trim().split(/\s+/);
+/**
+ * The scopes an app asks for. Ones BillingEase doesn't know (openid, offline_access, an
+ * assistant's own) are ignored; asking for none of ours offers all of them, and the person
+ * ticks what it may do (writing starts unticked).
+ */
+function parseScopes(scope: string | undefined): ApiScope[] {
+  const asked = scope?.trim() ? scope.trim().split(/\s+/) : [];
   const known = asked.filter((s): s is ApiScope => (ALL_SCOPES as readonly string[]).includes(s));
-  return known.length ? [...new Set(known)] : null;
+  return known.length ? [...new Set(known)] : [...ALL_SCOPES];
 }
 
 function withParams(uri: string, params: Record<string, string | undefined>) {
@@ -142,9 +146,8 @@ async function checkAuthorize(app: FastifyInstance, p: AuthorizeParams): Promise
   let errorRedirect: string | null = null;
   if (p.response_type !== "code") errorRedirect = back("unsupported_response_type", "Only response_type=code is supported.");
   else if (!p.code_challenge || p.code_challenge_method !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(p.code_challenge)) errorRedirect = back("invalid_request", "PKCE with S256 is required.");
-  else if (!scopes) errorRedirect = back("invalid_scope", `Scopes: ${ALL_SCOPES.join(", ")}.`);
   else if (p.resource && p.resource !== r.mcp && p.resource !== r.rest) errorRedirect = back("invalid_target", `Resources: ${r.mcp}, ${r.rest}.`);
-  return { client, redirectUri, scopes: scopes ?? [], resource: p.resource ?? null, errorRedirect };
+  return { client, redirectUri, scopes, resource: p.resource ?? null, errorRedirect };
 }
 
 const hostOf = (u: string | null) => {
@@ -224,8 +227,10 @@ async function refreshTokens(app: FastifyInstance, b: Record<string, string>) {
   }
   const [member] = await db.select({ role: memberships.role }).from(memberships).where(and(eq(memberships.userId, t.userId), eq(memberships.businessId, t.businessId)));
   if (!member) throw new OAuthError("invalid_grant", "That person no longer has access to the business.");
-  const narrower = b.scope ? parseScopes(b.scope) : t.scopes;
-  if (!narrower || narrower.some((s) => !t.scopes.includes(s))) throw new OAuthError("invalid_scope", "A refresh can't add scopes.");
+  // A refresh never adds scopes. Apps often resend what they first asked for, which may be more
+  // than the person allowed: they get what was granted (or less, if they ask for less).
+  const asked = b.scope ? parseScopes(b.scope).filter((s) => t.scopes.includes(s)) : [];
+  const narrower = asked.length ? asked : t.scopes;
   return issue(app, { userId: t.userId, businessId: t.businessId, clientId: t.clientId!, clientName: t.name, scopes: narrower, resource: t.resource, grantId: t.grantId ?? randomUUID() });
 }
 
@@ -252,9 +257,12 @@ export function authorizeRoutes(app: FastifyInstance) {
     const list = await businessesFor(app, ctx.user.id);
     const chosen = body.businessId ? list.find((b) => b.id === body.businessId) : list.length === 1 ? list[0] : undefined;
     if (!chosen) throw new AppError(400, "invalid", "Pick the business to connect.", { businessId: "Pick a business" });
+    // The person can allow less than the app asked for, never more.
+    const scopes = body.grant ? c.scopes.filter((s) => body.grant!.includes(s)) : c.scopes;
+    if (!scopes.length) throw new AppError(400, "invalid", "Tick at least one thing it may do.", { grant: "Tick at least one" });
     const code = newToken();
     await app.be.db.insert(oauthCodes).values({
-      id: hashToken(code), clientId: c.client.id, userId: ctx.user.id, businessId: chosen.id, scopes: c.scopes,
+      id: hashToken(code), clientId: c.client.id, userId: ctx.user.id, businessId: chosen.id, scopes,
       redirectUri: c.redirectUri, codeChallenge: body.code_challenge!, resource: c.resource,
       expiresAt: new Date(Date.now() + CODE_MINUTES * 60_000),
     });

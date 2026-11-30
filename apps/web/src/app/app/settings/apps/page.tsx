@@ -27,13 +27,13 @@ export default async function AppsPage() {
           <span className="text-sm font-semibold text-muted">Your business</span>
           <h1 className="font-display text-[clamp(30px,4vw,40px)] font-bold tracking-[-0.03em]">Apps and API</h1>
           <p className="text-ink2">
-            Let an AI assistant or your own software read {business.name}&apos;s books and suggest entries. Nothing they send changes your books until someone approves it in <Link href="/app/check" className="underline underline-offset-4">For you to check</Link>.
+            Let an AI assistant or your own software work with {business.name}&apos;s books. You choose what each may do: read them, suggest entries that wait in <Link href="/app/check" className="underline underline-offset-4">For you to check</Link> until someone approves them, or create, change and send invoices, payments, reminders, expenses and bills directly. None of them can delete anything.
           </p>
         </div>
 
         <section aria-labelledby="connect-h" className={BOX}>
           <h2 id="connect-h" className={H2}>Connect an AI assistant</h2>
-          <p className="text-sm text-ink2">In Claude, ChatGPT, Cursor or another assistant that takes MCP servers, add a custom connector with this address. It will ask you to sign in here and say what it may do.</p>
+          <p className="text-sm text-ink2">In Claude, ChatGPT, Grok, Cursor or another assistant that takes MCP servers, add a custom connector with this address. It will ask you to sign in here and say what it may do.</p>
           <CopyField label="MCP server" value={a.urls.mcp} />
           <CopyField label="REST API" value={a.urls.rest} />
           <p className="text-sm"><Link href="/developers" className="font-semibold underline underline-offset-4">How it works, for developers</Link></p>

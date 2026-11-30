@@ -1372,8 +1372,8 @@ export const bankStatementLines = pgTable(
 // ---------------------------------------------------------------------------
 // Public API: apps, tokens and calls
 
-/** What a token may do. Nothing an outside app does changes the books without a person approving. */
-export type ApiScope = "books:read" | "books:propose";
+/** What a token may do: read, suggest changes a person approves, or (books:write) create and change records directly. None deletes. */
+export type ApiScope = "books:read" | "books:propose" | "books:write";
 
 /**
  * An app that signs in with OAuth. Registered by the app itself (dynamic registration), or

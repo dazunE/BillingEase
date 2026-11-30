@@ -47,21 +47,25 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
         {!client.verified && <p className="text-sm text-ink2">BillingEase can&apos;t confirm who made this app. Only go on if you started this from an app you trust.</p>}
       </div>
 
-      <section aria-labelledby="may-h" className="flex flex-col gap-2">
-        <h2 id="may-h" className="text-[15px] font-bold">It will be able to</h2>
-        <ul className="flex flex-col gap-2">
-          {scopes.map((s) => (
-            <li key={s} className="flex flex-col rounded-2xl bg-surface px-4 py-3">
-              <span className="text-[15px] font-semibold">{SCOPES[s].label}</span>
-              <span className="text-sm text-ink2">{SCOPES[s].detail}</span>
-            </li>
-          ))}
-        </ul>
-        <p className="text-sm text-ink2">It can&apos;t change your books itself, and it acts as you, {me.user.name}, with your role. You can disconnect it any time in Settings → Apps and API.</p>
-      </section>
-
       <form action={decide} className="flex flex-col gap-4">
         {Object.entries(params.data).map(([k, v]) => v !== undefined && <input key={k} type="hidden" name={k} value={v} />)}
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 text-[15px] font-bold">It will be able to</legend>
+          {scopes.map((s) => (
+            <label key={s} className="flex cursor-pointer items-start gap-3 rounded-2xl bg-surface px-4 py-3">
+              <input type="checkbox" name="grant" value={s} defaultChecked={s !== "books:write"} className="mt-1 size-5 shrink-0 accent-[#18161F]" />
+              <span className="flex flex-col">
+                <span className="text-[15px] font-semibold">{SCOPES[s].label}</span>
+                <span className="text-sm text-ink2">{SCOPES[s].detail}</span>
+              </span>
+            </label>
+          ))}
+          <p className="text-sm text-ink2">
+            Tick only what you want it to do.{" "}
+            {scopes.includes("books:write") ? "“Create, change and send records” starts unticked: with it, the app changes your books straight away, so only tick it for an app you trust." : "It can't change your books itself."}{" "}
+            It can never delete anything, and it acts as you, {me.user.name}, with your role. You can disconnect it any time in Settings → Apps and API.
+          </p>
+        </fieldset>
         {businesses.length > 1 ? (
           <Field label="Which business?">
             <Select name="businessId" defaultValue={businesses[0].id}>

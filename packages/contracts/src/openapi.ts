@@ -85,7 +85,9 @@ export function openApiDocument(baseUrl: string): Json {
       ...(parameters.length ? { parameters } : {}),
       ...(e.body ? { requestBody: { required: true, content: { "application/json": { schema: schema(e.body, "input") } } } } : {}),
       responses: {
-        200: { description: "OK", content: { "application/json": { schema: schema(e.response, "output") } } },
+        200: op.file
+          ? { description: "The file", content: { "application/pdf": { schema: { type: "string", format: "binary" } } } }
+          : { description: "OK", content: { "application/json": { schema: schema(e.response, "output") } } },
         400: error, 401: error, 403: error, 404: error, 409: error, 429: error,
       },
     };
@@ -96,7 +98,7 @@ export function openApiDocument(baseUrl: string): Json {
     info: {
       title: "BillingEase API",
       version: "1",
-      description: "Read a business's books and suggest changes. Money is in whole minor units (pence, cents). Suggestions (proposals) wait for a person to approve them; nothing an app sends changes the books on its own.",
+      description: "Read a business's books, suggest changes, and (with the books:write scope) create, change, send and update records. Money is in whole minor units (pence, cents). Suggestions (proposals) wait for a person to approve them; books:write calls take effect straight away, as the person who made the token. Nothing in this API deletes.",
     },
     servers: [{ url: baseUrl }],
     paths,
