@@ -6,7 +6,7 @@ const INTERNAL_KEY = process.env.API_INTERNAL_KEY;
 /** Headers an outside app may send on to the API. Nothing else gets through. */
 const PASS_IN = ["authorization", "content-type", "accept", "mcp-protocol-version", "mcp-session-id", "last-event-id", "user-agent"];
 /** Headers the API's answer keeps. */
-const PASS_OUT = ["content-type", "www-authenticate", "retry-after", "cache-control", "mcp-session-id", "allow", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset"];
+const PASS_OUT = ["content-type", "content-disposition", "www-authenticate", "retry-after", "cache-control", "mcp-session-id", "allow", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset"];
 
 /**
  * Browser-based MCP clients and API explorers call from other sites. Tokens travel in the
@@ -16,7 +16,7 @@ const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
   "access-control-allow-headers": "authorization, content-type, accept, mcp-protocol-version, mcp-session-id, last-event-id",
-  "access-control-expose-headers": "www-authenticate, mcp-session-id, retry-after, x-ratelimit-limit, x-ratelimit-remaining, x-ratelimit-reset",
+  "access-control-expose-headers": "content-disposition, www-authenticate, mcp-session-id, retry-after, x-ratelimit-limit, x-ratelimit-remaining, x-ratelimit-reset",
   "access-control-max-age": "86400",
 };
 

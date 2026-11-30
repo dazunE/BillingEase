@@ -8,16 +8,19 @@ import { home } from "./home";
 
 /**
  * The public API and MCP server: what outside apps (scripts, other software, AI assistants)
- * can do with a business's books. They read, and they propose. Nothing they send changes the
- * books until a person approves it on "For you to check".
+ * can do with a business's books. With books:read they read; with books:propose what they
+ * send waits on "For you to check" until a person approves it; with books:write they create,
+ * change, send and update records directly, as the person who connected them. No scope lets
+ * them delete anything.
  */
 
-export const ApiScope = z.enum(["books:read", "books:propose"]);
+export const ApiScope = z.enum(["books:read", "books:propose", "books:write"]);
 export type ApiScope = z.infer<typeof ApiScope>;
 
 export const SCOPES: Record<ApiScope, { label: string; detail: string }> = {
   "books:read": { label: "Read your books", detail: "Invoices, customers, spending, bills, suppliers and the totals on your home page." },
   "books:propose": { label: "Suggest changes for you to approve", detail: "Expenses, bills, payments and reminders wait on “For you to check” until you approve them." },
+  "books:write": { label: "Create, change and send records", detail: "Customers, invoices, quotes, payments, reminders, expenses, bills and suppliers: it makes, edits, sends and updates them straight away, as you. It can't delete anything." },
 };
 
 const Uuid = z.string().uuid();
@@ -46,10 +49,22 @@ export const ApiIdentity = z.object({
   callsLeftToday: z.number().int(),
 });
 
+/** A PDF of an invoice, credit note or quote. Over REST it is sent as application/pdf; over MCP as a file. */
+export const PdfFile = z.object({
+  filename: z.string(),
+  contentType: z.literal("application/pdf"),
+  size: z.number().int(),
+  /** The PDF's bytes, base64 encoded. */
+  base64: z.string(),
+});
+export type PdfFile = z.infer<typeof PdfFile>;
+
 /** Endpoints only the public API has (under /v1). */
 export const publicApi = {
   me: endpoint({ method: "GET", path: "/me", response: ApiIdentity }),
   propose: endpoint({ method: "POST", path: "/proposals", body: ProposeBody, response: Proposal }),
+  invoicePdf: endpoint({ method: "GET", path: "/invoices/:id/pdf", response: PdfFile }),
+  quotePdf: endpoint({ method: "GET", path: "/quotes/:id/pdf", response: PdfFile }),
 };
 
 export type V1Op = {
@@ -58,9 +73,17 @@ export type V1Op = {
   endpoint: Endpoint;
   scope: ApiScope | null;
   summary: string;
+  /** The response is a file: REST sends its bytes, MCP sends it as an embedded resource. */
+  file?: true;
+  /**
+   * Changes something that is hard to take back (voiding, emailing a customer). Never a delete:
+   * nothing in V1 deletes.
+   */
+  destructive?: true;
 };
 
 const read = (name: string, e: Endpoint, summary: string): V1Op => ({ name, endpoint: e, scope: "books:read", summary });
+const write = (name: string, e: Endpoint, summary: string, extra: Pick<V1Op, "destructive"> = {}): V1Op => ({ name, endpoint: e, scope: "books:write", summary, ...extra });
 
 /**
  * Everything under /v1, each an endpoint the web app already uses (same handler, same
@@ -93,8 +116,63 @@ export const V1: V1Op[] = [
   read("list_monthly_costs", goingOut.monthly, "Costs that repeat every month"),
   read("list_proposals", agents.proposals, "Suggestions waiting for a person, or already decided"),
   read("get_proposal", agents.proposal, "One suggestion: whether it was approved, and where it landed"),
+  read("get_exchange_rate", comingIn.fxRate, "The exchange rate from a currency to the business's home currency on a day"),
+  { name: "download_invoice_pdf", endpoint: publicApi.invoicePdf, scope: "books:read", summary: "The PDF of an invoice or credit note, as the customer gets it", file: true },
+  { name: "download_quote_pdf", endpoint: publicApi.quotePdf, scope: "books:read", summary: "The PDF of a quote, as the customer gets it", file: true },
   { name: "propose", endpoint: publicApi.propose, scope: "books:propose", summary: "Suggest an expense, bill, payment or reminder for a person to approve" },
+
+  // books:write. Creates, changes and sends, straight away. Nothing here deletes.
+  write("update_business", business.update, "Change the business's details, invoice terms, branding or settings (owners only)"),
+
+  write("create_customer", comingIn.createCustomer, "Add a customer"),
+  write("update_customer", comingIn.updateCustomer, "Change a customer's details (send every field: it replaces them)"),
+  write("archive_customer", comingIn.archiveCustomer, "Archive a customer (archived: true) or bring one back (archived: false)"),
+
+  write("create_item", comingIn.createItem, "Add a product or service to the price list"),
+  write("update_item", comingIn.updateItem, "Change a saved product or service (send every field: it replaces them)"),
+  write("archive_item", comingIn.archiveItem, "Archive a saved product or service (archived: true) or bring one back"),
+
+  write("create_invoice", comingIn.createInvoice, "Make a draft invoice. It isn't sent or numbered until issue_invoice"),
+  write("update_invoice", comingIn.updateInvoice, "Change a draft invoice (send every field: it replaces them)"),
+  write("issue_invoice", comingIn.issueInvoice, "Issue a draft invoice: give it its number and mark it sent; email: true also emails it to the customer with the PDF", { destructive: true }),
+  write("email_invoice", comingIn.emailInvoice, "Email an issued invoice (again) to the customer, with the PDF attached", { destructive: true }),
+  write("send_reminder", comingIn.remind, "Nudge the customer about an unpaid invoice: emails a reminder (email: true), and returns a WhatsApp link and the message", { destructive: true }),
+  write("record_payment", comingIn.recordPayment, "Record a payment received against an invoice: it becomes part paid or paid"),
+  write("void_payment", comingIn.voidPayment, "Void a payment recorded by mistake: the invoice is owed again (the payment is kept, marked void)", { destructive: true }),
+  write("create_credit_note", comingIn.creditNote, "Credit an issued invoice in full or in part with a credit note", { destructive: true }),
+  write("void_invoice", comingIn.voidInvoice, "Void an issued invoice: it stays in the books, marked void, and is no longer owed", { destructive: true }),
+
+  write("create_quote", comingIn.createQuote, "Make a draft quote"),
+  write("update_quote", comingIn.updateQuote, "Change a draft quote (send every field: it replaces them)"),
+  write("send_quote", comingIn.sendQuote, "Mark a quote sent and give it its number; email: true also emails it to the customer", { destructive: true }),
+  write("decide_quote", comingIn.decideQuote, "Mark a sent quote accepted or declined"),
+  write("convert_quote_to_invoice", comingIn.convertQuote, "Make a draft invoice from an accepted quote"),
+
+  write("create_recurring_invoice", comingIn.createRecurring, "Set up an invoice that repeats on a schedule"),
+  write("update_recurring_invoice", comingIn.updateRecurring, "Change a repeating invoice (send every field: it replaces them)"),
+  write("pause_recurring_invoice", comingIn.pauseRecurring, "Pause a repeating invoice (active: false) or start it again (active: true)"),
+  write("run_recurring_invoice", comingIn.runRecurring, "Make the next invoice from a repeating invoice now"),
+
+  write("create_supplier", goingOut.createSupplier, "Add a supplier"),
+  write("update_supplier", goingOut.updateSupplier, "Change a supplier's details (send every field: it replaces them)"),
+  write("archive_supplier", goingOut.archiveSupplier, "Archive a supplier (archived: true) or bring one back (archived: false)"),
+
+  write("create_expense", goingOut.createExpense, "Record an expense: money already spent"),
+  write("update_expense", goingOut.updateExpense, "Change an expense (send every field: it replaces them)"),
+  write("categorise_expense", goingOut.categoriseExpense, "Change an expense's category"),
+
+  write("create_bill", goingOut.createBill, "Add a bill from a supplier, to pay later"),
+  write("pay_bill", goingOut.payBill, "Record a payment made against a bill: it becomes part paid or paid"),
+  write("void_bill", goingOut.voidBill, "Void a bill entered by mistake: it stays in the books, marked void", { destructive: true }),
+
+  write("create_monthly_cost", goingOut.createMonthly, "Set up a cost that repeats every month (rent, a subscription)"),
+  write("update_monthly_cost", goingOut.updateMonthly, "Change a monthly cost (send every field: it replaces them)"),
+  write("pause_monthly_cost", goingOut.pauseMonthly, "Pause a monthly cost (active: false) or start it again (active: true)"),
+  write("record_monthly_cost", goingOut.recordMonthly, "Record this month's payment of a monthly cost as an expense"),
 ];
+
+// Nothing in the public API deletes: checked here so a later edit can't slip one in.
+for (const op of V1) if (op.endpoint.method === "DELETE") throw new Error(`${op.name}: the public API never deletes`);
 
 // ---------------------------------------------------------------------------
 // The web app's side: tokens and connected apps in settings, and the consent screen.
@@ -184,7 +262,12 @@ export const apiAccess = {
   }),
   authorizeDecide: endpoint({
     method: "POST", path: "/oauth/authorize/decide", auth: "user",
-    body: AuthorizeParams.extend({ businessId: z.string().uuid().optional(), allow: z.boolean() }),
+    body: AuthorizeParams.extend({
+      businessId: z.string().uuid().optional(),
+      allow: z.boolean(),
+      /** What the person ticked: some or all of the scopes the app asked for. Left out: all of them. */
+      grant: z.array(ApiScope).optional(),
+    }),
     response: z.object({ redirect: z.string() }),
   }),
 };

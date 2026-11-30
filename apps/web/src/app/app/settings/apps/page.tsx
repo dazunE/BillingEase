@@ -27,7 +27,7 @@ export default async function AppsPage() {
           <span className="text-sm font-semibold text-muted">Your business</span>
           <h1 className="font-display text-[clamp(30px,4vw,40px)] font-bold tracking-[-0.03em]">Apps and API</h1>
           <p className="text-ink2">
-            Let an AI assistant or your own software read {business.name}&apos;s books and suggest entries. Nothing they send changes your books until someone approves it in <Link href="/app/check" className="underline underline-offset-4">For you to check</Link>.
+            Let an AI assistant or your own software work with {business.name}&apos;s books. You choose what each may do: read them, suggest entries that wait in <Link href="/app/check" className="underline underline-offset-4">For you to check</Link> until someone approves them, or create, change and send invoices, payments, reminders, expenses and bills directly. None of them can delete anything.
           </p>
         </div>
 

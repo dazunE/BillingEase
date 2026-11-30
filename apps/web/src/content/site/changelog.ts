@@ -21,6 +21,14 @@ export type ChangeEntry = {
 
 export const CHANGELOG: ChangeEntry[] = [
   {
+    id: "apps-write",
+    date: "2026-11-30",
+    tag: "New",
+    title: "Let an AI assistant make, send and chase invoices for you",
+    body: "Connected apps can now do more than suggest. Allow one to create, change and send records and it makes invoices and quotes, emails them, sends reminders about late ones, records payments, and adds expenses, bills, suppliers and customers, straight away, as you. It can download invoice PDFs too. Nothing it does can delete anything, and you choose on the sign-in screen exactly what each app may do.",
+    link: { label: "For developers", href: ROUTES.developers.href },
+  },
+  {
     id: "apps-and-api",
     date: "2026-10-31",
     tag: "New",

@@ -252,9 +252,12 @@ export function authorizeRoutes(app: FastifyInstance) {
     const list = await businessesFor(app, ctx.user.id);
     const chosen = body.businessId ? list.find((b) => b.id === body.businessId) : list.length === 1 ? list[0] : undefined;
     if (!chosen) throw new AppError(400, "invalid", "Pick the business to connect.", { businessId: "Pick a business" });
+    // The person can allow less than the app asked for, never more.
+    const scopes = body.grant ? c.scopes.filter((s) => body.grant!.includes(s)) : c.scopes;
+    if (!scopes.length) throw new AppError(400, "invalid", "Tick at least one thing it may do.", { grant: "Tick at least one" });
     const code = newToken();
     await app.be.db.insert(oauthCodes).values({
-      id: hashToken(code), clientId: c.client.id, userId: ctx.user.id, businessId: chosen.id, scopes: c.scopes,
+      id: hashToken(code), clientId: c.client.id, userId: ctx.user.id, businessId: chosen.id, scopes,
       redirectUri: c.redirectUri, codeChallenge: body.code_challenge!, resource: c.resource,
       expiresAt: new Date(Date.now() + CODE_MINUTES * 60_000),
     });

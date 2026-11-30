@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { apiCalls, apiTokens, expenses, memberships, proposals } from "@billingease/db/schema";
+import { V1 } from "@billingease/contracts";
+import { apiCalls, apiTokens, expenses, memberships, outboxEmails, proposals } from "@billingease/db/schema";
 import { and, eq } from "drizzle-orm";
 import { isPrivateAddress } from "../src/services/client-document";
+import { handlerFor } from "../src/lib/route";
 import { redirectAllowed } from "../src/public/oauth";
 import { signUpWithBusiness } from "./helpers";
 import { homeTestApp, seed } from "./home-helpers";
@@ -171,7 +173,7 @@ async function connect(api: Awaited<ReturnType<typeof signUpWithBusiness>>["api"
 describe("OAuth for outside apps", () => {
   it("describes itself the way MCP clients look for it", async () => {
     const pr = await call("GET", "/.well-known/oauth-protected-resource/mcp", null);
-    expect(pr.body).toMatchObject({ resource: `${APP}/mcp`, authorization_servers: [APP], scopes_supported: ["books:read", "books:propose"] });
+    expect(pr.body).toMatchObject({ resource: `${APP}/mcp`, authorization_servers: [APP], scopes_supported: ["books:read", "books:propose", "books:write"] });
     const as = await call("GET", "/.well-known/oauth-authorization-server", null);
     expect(as.body).toMatchObject({
       issuer: APP, authorization_endpoint: `${APP}/oauth/authorize`, token_endpoint: `${APP}/oauth/token`, registration_endpoint: `${APP}/oauth/register`,
@@ -195,7 +197,7 @@ describe("OAuth for outside apps", () => {
     const { code, v, tokens } = await connect(api, clientId, "http://127.0.0.1:50123/callback", { resource: `${APP}/mcp` });
     expect(tokens.status).toBe(200);
     expect(tokens.headers["cache-control"]).toBe("no-store");
-    expect(tokens.body).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "books:read books:propose" });
+    expect(tokens.body).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "books:read books:propose books:write" });
     expect(tokens.body.access_token).toMatch(/^be_at_/);
 
     // Each code works once.
@@ -342,5 +344,158 @@ describe("MCP server", () => {
     expect(res.statusCode).toBe(401);
     expect(res.headers["www-authenticate"]).toBe(`Bearer resource_metadata="${APP}/.well-known/oauth-protected-resource/mcp"`);
     expect((await t.app.inject({ method: "GET", url: "/mcp" })).statusCode).toBe(405);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe("books:write: creating, sending and updating directly", () => {
+  const lines = [{ description: "Design hours", quantityMilli: 6000, unitPrice: 5500 }, { description: "A-board artwork", quantityMilli: 1000, unitPrice: 12000 }];
+
+  it("has a handler for every operation, wherever it was registered", () => {
+    const missing = V1.filter((op) => {
+      try {
+        handlerFor(t.app, op.endpoint);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    expect(missing.map((op) => op.name)).toEqual([]);
+  });
+
+  it("never offers a delete, and keeps writes behind books:write", async () => {
+    expect(V1.filter((op) => op.endpoint.method === "DELETE")).toEqual([]);
+    expect(V1.filter((op) => op.endpoint.method !== "GET" && op.scope !== "books:write").map((op) => op.name)).toEqual(["propose"]);
+
+    const { api } = await signUpWithBusiness(t.app, "uk");
+    const reader = (await api.post("/api-access/tokens", { name: "Reader", scopes: ["books:read"], expiresInDays: 30 })).body.token;
+    const writer = (await api.post("/api-access/tokens", { name: "Agent", scopes: ["books:read", "books:write"], expiresInDays: 30 })).body.token;
+
+    const refused = await call("POST", "/v1/customers", reader, { name: "Ochre Café" });
+    expect(refused.status).toBe(403);
+    expect(refused.headers["www-authenticate"]).toContain('scope="books:write"');
+    expect(refused.body.error.message).toMatch(/can't create or change records/);
+
+    // Each token only sees the tools it may use.
+    const names = async (tok: string) => (await mcpCall(tok, "tools/list")).result.tools.map((x: { name: string }) => x.name) as string[];
+    const readerTools = await names(reader);
+    expect(readerTools).toContain("download_invoice_pdf");
+    expect(readerTools).not.toContain("create_invoice");
+    expect(readerTools).not.toContain("propose_expense");
+    const writerTools = await names(writer);
+    expect(writerTools).toEqual(expect.arrayContaining(["create_customer", "update_customer", "create_invoice", "update_invoice", "issue_invoice", "email_invoice", "send_reminder", "record_payment", "void_invoice", "create_quote", "send_quote", "decide_quote", "create_expense", "create_bill", "pay_bill", "download_invoice_pdf"]));
+    expect(writerTools.some((n) => /delete|remove/.test(n))).toBe(false);
+    const tools = (await mcpCall(writer, "tools/list")).result.tools as { name: string; annotations: Record<string, boolean> }[];
+    expect(tools.find((x) => x.name === "void_invoice")!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    expect(tools.find((x) => x.name === "create_customer")!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    expect(tools.find((x) => x.name === "list_invoices")!.annotations).toMatchObject({ readOnlyHint: true });
+
+    // And a write tool called anyway is refused.
+    const tried = await mcpCall(reader, "tools/call", { name: "create_customer", arguments: { name: "Ochre Café" } });
+    expect(tried.result.isError).toBe(true);
+    expect(tried.result.content[0].text).toMatch(/can't create or change records/);
+  });
+
+  it("runs the whole invoice life over MCP: customer, draft, edit, send, PDF, nudge, payment", async () => {
+    const { api, business } = await signUpWithBusiness(t.app, "uk");
+    const token = (await api.post("/api-access/tokens", { name: "Claude", scopes: ["books:read", "books:write"], expiresInDays: 30 })).body.token;
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const r = (await mcpCall(token, "tools/call", { name, arguments: args })).result;
+      if (r.isError) throw new Error(`${name}: ${r.content[0].text}`);
+      return r;
+    };
+
+    const c = (await tool("create_customer", { name: "Ochre Café", email: "sam@ochrecafe.co.uk" })).structuredContent;
+    expect(c).toMatchObject({ name: "Ochre Café", email: "sam@ochrecafe.co.uk" });
+    const updated = (await tool("update_customer", { id: c.id, name: "Ochre Café Ltd", email: "sam@ochrecafe.co.uk", phone: "020 7946 0000" })).structuredContent;
+    expect(updated).toMatchObject({ name: "Ochre Café Ltd", phone: "020 7946 0000" });
+
+    const draft = (await tool("create_invoice", { customerId: c.id, issueDate: "2026-09-01", dueDate: "2026-09-15", lines })).structuredContent;
+    expect(draft).toMatchObject({ status: "draft", number: null, total: 45000 });
+    const edited = (await tool("update_invoice", { id: draft.id, customerId: c.id, issueDate: "2026-09-01", dueDate: "2026-09-15", notes: "Thanks!", lines })).structuredContent;
+    expect(edited.notes).toBe("Thanks!");
+
+    const issued = (await tool("issue_invoice", { id: draft.id, email: true })).structuredContent;
+    expect(issued).toMatchObject({ status: "sent", emailed: true, number: "HS-0001" });
+    const mail = await t.db.select().from(outboxEmails).where(and(eq(outboxEmails.businessId, business.id), eq(outboxEmails.attachInvoiceId, draft.id)));
+    expect(mail.map((m) => m.subject)).toContain("Invoice HS-0001 from Harper Studio");
+    await tool("email_invoice", { id: draft.id, message: "Here it is again" });
+
+    // The PDF comes back as a file the client can save.
+    const pdf = await tool("download_invoice_pdf", { id: draft.id });
+    expect(pdf.structuredContent).toMatchObject({ filename: expect.stringMatching(/HS-0001.*\.pdf$/), contentType: "application/pdf" });
+    const blob = pdf.content.find((x: { type: string }) => x.type === "resource").resource;
+    expect(blob.mimeType).toBe("application/pdf");
+    expect(Buffer.from(blob.blob, "base64").subarray(0, 5).toString()).toBe("%PDF-");
+
+    // A nudge about the late invoice.
+    const nudged = (await tool("send_reminder", { id: draft.id })).structuredContent;
+    expect(nudged).toMatchObject({ emailed: true });
+    expect((await tool("get_invoice", { id: draft.id })).structuredContent.remindersSent).toBe(1);
+
+    // Paid in part, then the rest.
+    const part = (await tool("record_payment", { id: draft.id, amount: 20000, receivedOn: "2026-10-02", method: "Bank transfer" })).structuredContent;
+    expect(part).toMatchObject({ status: "part_paid", open: 25000 });
+    const paid = (await tool("record_payment", { id: draft.id, amount: 25000, receivedOn: "2026-10-03", method: "Bank transfer" })).structuredContent;
+    expect(paid.status).toBe("paid");
+
+    // It all shows in the call log as MCP calls from this token.
+    const logged = await t.db.select().from(apiCalls).where(and(eq(apiCalls.businessId, business.id), eq(apiCalls.surface, "mcp")));
+    expect(logged.map((l) => l.operation)).toEqual(expect.arrayContaining(["create_invoice", "issue_invoice", "send_reminder", "record_payment", "download_invoice_pdf"]));
+  });
+
+  it("does the same over REST, with the PDF as a file", async () => {
+    const { api } = await signUpWithBusiness(t.app, "uk");
+    const token = (await api.post("/api-access/tokens", { name: "Script", scopes: ["books:read", "books:write"], expiresInDays: 30 })).body.token;
+    const c = (await call("POST", "/v1/customers", token, { name: "Acme Ltd" })).body;
+    const d = await call("POST", "/v1/invoices", token, { customerId: c.id, issueDate: "2026-10-01", lines });
+    expect(d.status).toBe(200);
+    const sent = await call("POST", `/v1/invoices/${d.body.id}/issue`, token, { email: false });
+    expect(sent.body).toMatchObject({ status: "sent", emailed: false });
+
+    const pdf = await t.app.inject({ method: "GET", url: `/v1/invoices/${d.body.id}/pdf`, headers: { authorization: `Bearer ${token}` } });
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers["content-type"]).toBe("application/pdf");
+    expect(pdf.headers["content-disposition"]).toMatch(/^attachment; filename=".+\.pdf"$/);
+    expect(pdf.rawPayload.subarray(0, 5).toString()).toBe("%PDF-");
+
+    const voided = await call("POST", `/v1/invoices/${d.body.id}/void`, token, { reason: "Sent to the wrong customer" });
+    expect(voided.body.status).toBe("void");
+
+    // Quotes: draft, send, accept, turn into an invoice.
+    const q = (await call("POST", "/v1/quotes", token, { customerId: c.id, issueDate: "2026-10-01", lines })).body;
+    await call("POST", `/v1/quotes/${q.id}/send`, token, { email: false });
+    expect((await call("POST", `/v1/quotes/${q.id}/decision`, token, { decision: "accepted" })).body.status).toBe("accepted");
+    const conv = await call("POST", `/v1/quotes/${q.id}/convert`, token, {});
+    expect((await call("GET", `/v1/invoices/${conv.body.invoiceId}`, token)).body).toMatchObject({ status: "draft", total: 45000 });
+
+    // Going out: an expense, and a bill paid.
+    const ex = await call("POST", "/v1/out/expenses", token, expense);
+    expect(ex.status).toBe(200);
+    const bill = await call("POST", "/v1/out/bills", token, { supplierName: "Paper Co", billDate: "2026-10-01", dueDate: "2026-10-31", lines: [{ description: "Posters", categoryId: "advertising", net: 5000 }] });
+    expect(bill.status).toBe(200);
+    const pb = await call("POST", `/v1/out/bills/${bill.body.id}/payments`, token, { amount: 5000, paidOn: "2026-10-05", method: "Bank transfer" });
+    expect(pb.body.status).toBe("paid");
+
+    // No delete route exists on /v1.
+    expect((await call("DELETE", `/v1/invoices/${conv.body.invoiceId}`, token)).status).toBe(404);
+    expect((await call("DELETE", `/v1/out/expenses/${ex.body.id}`, token)).status).toBe(404);
+  });
+
+  it("lets the person allow less than the app asked for", async () => {
+    const { api } = await signUpWithBusiness(t.app, "uk");
+    const reg = await call("POST", "/oauth/register", null, { client_name: "Cautious", redirect_uris: ["http://127.0.0.1:40000/cb"] });
+    const v = verifier();
+    const params = { response_type: "code", client_id: reg.body.client_id, redirect_uri: "http://127.0.0.1:40000/cb", code_challenge: challengeOf(v), code_challenge_method: "S256" };
+    const check = await api.post("/oauth/authorize/check", params);
+    expect(check.body.scopes).toEqual(["books:read", "books:propose", "books:write"]);
+    const decided = await api.post("/oauth/authorize/decide", { ...params, allow: true, grant: ["books:read"] });
+    const code = new URL(decided.body.redirect).searchParams.get("code")!;
+    const tokens = await form("/oauth/token", { grant_type: "authorization_code", code, client_id: reg.body.client_id, redirect_uri: "http://127.0.0.1:40000/cb", code_verifier: v });
+    expect(tokens.body.scope).toBe("books:read");
+    // Ticking nothing the app asked for is refused.
+    const none = await api.post("/oauth/authorize/decide", { ...params, scope: "books:read", allow: true, grant: ["books:write"] });
+    expect(none.status).toBe(400);
   });
 });

@@ -1,9 +1,12 @@
-import { openApiDocument, publicApi, SCOPES, V1, v1Path, type ApiScope, type V1Op } from "@billingease/contracts";
+import { openApiDocument, publicApi, SCOPES, V1, v1Path, type ApiScope, type PdfFile, type V1Op } from "@billingease/contracts";
 import { bills, invoices, proposals } from "@billingease/db/schema";
 import { and, count, eq } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { KINDS, propose, toProposal } from "../agents/platform/proposals";
 import { AppError, forbidden, notFound } from "../lib/errors";
+import type { BizCtx } from "../lib/context";
+import { idOr404 } from "../services/invoice-core";
+import { invoicePdfData, pdfFilename, quotePdfData, renderDocument } from "../services/invoice-pdf";
 import { define, handlerFor, parseInput, parseOutput } from "../lib/route";
 import { callsToday, logCall, useQuota } from "./metering";
 import { authenticateToken, callerName, requireScope, type Surface, type TokenCtx } from "./tokens";
@@ -61,6 +64,16 @@ function definePublic(app: FastifyInstance) {
     });
     return toProposal(row);
   });
+
+  /** The same PDF the web app's download gives, wrapped so MCP can hand it over as a file. */
+  const pdf = (what: string, load: typeof invoicePdfData) => async ({ params, ctx }: { params: Record<string, string>; ctx: BizCtx }) => {
+    const d = await load(ctx.db, ctx.business.id, idOr404(params.id, what), ctx.services.storage);
+    if (!d) throw notFound(what);
+    const bytes = Buffer.from(await renderDocument(d));
+    return { filename: pdfFilename(d.number, d.kind), contentType: "application/pdf" as const, size: bytes.length, base64: bytes.toString("base64") };
+  };
+  define(app, publicApi.invoicePdf, pdf("That invoice", invoicePdfData));
+  define(app, publicApi.quotePdf, pdf("That quote", quotePdfData));
 }
 
 const timing = new WeakMap<FastifyRequest, { ctx: TokenCtx; operation: string; startedAt: number }>();
@@ -86,7 +99,14 @@ export async function v1Routes(root: FastifyInstance, scope: FastifyInstance) {
         const startedAt = performance.now();
         const ctx = await authenticateToken(root, req, reply, "rest");
         timing.set(req, { ctx, operation: `${e.method} ${url}`, startedAt });
-        return invoke(root, op, ctx, { params: (req.params ?? {}) as Record<string, string>, query: req.query, body: req.body }, req, reply, "rest");
+        const result = await invoke(root, op, ctx, { params: (req.params ?? {}) as Record<string, string>, query: req.query, body: req.body }, req, reply, "rest");
+        if (op.file) {
+          // A file: its bytes, not the JSON wrapper MCP uses.
+          const f = result as PdfFile;
+          return reply.header("content-type", f.contentType).header("cache-control", "private, no-store")
+            .header("content-disposition", `attachment; filename="${f.filename}"`).send(Buffer.from(f.base64, "base64"));
+        }
+        return result;
       },
     });
   }
