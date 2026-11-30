@@ -33,10 +33,11 @@ export default async function DevelopersPage() {
       />
 
       <Section tone="white" labelledBy="mcp-h">
-        <SectionHeading id="mcp-h" title="Connect an AI assistant" lead="Claude, ChatGPT, Cursor and other assistants that take remote MCP servers can add BillingEase as a custom connector." />
+        <SectionHeading id="mcp-h" title="Connect an AI assistant" lead="Claude, ChatGPT, Grok, Cursor and other assistants that take remote MCP servers can add BillingEase as a custom connector." />
         <div className="flex max-w-[760px] flex-col gap-4 text-[17px] leading-relaxed text-ink2">
           <pre className={PRE}>{`${base}/mcp`}</pre>
           <p>Add that address as a connector. The assistant opens BillingEase in your browser: sign in, pick the business, and choose what it may do. It works with OAuth 2.1 and PKCE, finds everything it needs from the server itself, and needs no client secret. You can disconnect it any time in Settings → Apps and API.</p>
+          <p>In Grok: open grok.com/connectors, choose New Connector, then Custom, paste the address above and sign in when asked. Writing to your books starts unticked on the sign-in screen; tick it to let the assistant make and send invoices.</p>
           <p>It gets {reads.length} tools for reading (invoices, customers, spending, bills, suppliers, the home page totals) and {PROPOSE_TOOLS.length} for suggesting: {PROPOSE_TOOLS.map((t) => <code key={t.name} className={`${CODE} mr-1`}>{t.name}</code>)}. Suggestions wait in For you to check.</p>
           <p>Allowed to create and change records, it also gets {writes.length} tools that act straight away, as you: make and issue invoices, email them, send reminders, record payments, credit and void, quotes, repeating invoices, customers, expenses, bills and suppliers. Invoice and quote PDFs come back as files with <code className={CODE}>download_invoice_pdf</code>. There is no tool that deletes.</p>
           <ul className="flex list-disc flex-col gap-1 pl-5 text-[15px]">

@@ -33,7 +33,7 @@ export const CHANGELOG: ChangeEntry[] = [
     date: "2026-10-31",
     tag: "New",
     title: "Connect an AI assistant, or your own software",
-    body: "Add BillingEase to Claude, ChatGPT, Cursor or another assistant that takes MCP connectors, or call the API with a token you make in settings. They can read your books and suggest expenses, bills, payments and reminders; every suggestion waits in For you to check until you approve it. You see each connected app, every call it made, and can disconnect it any time.",
+    body: "Add BillingEase to Claude, ChatGPT, Grok, Cursor or another assistant that takes MCP connectors, or call the API with a token you make in settings. They can read your books and suggest expenses, bills, payments and reminders; every suggestion waits in For you to check until you approve it. You see each connected app, every call it made, and can disconnect it any time.",
     link: { label: "For developers", href: ROUTES.developers.href },
   },
   {

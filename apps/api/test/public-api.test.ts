@@ -483,6 +483,30 @@ describe("books:write: creating, sending and updating directly", () => {
     expect((await call("DELETE", `/v1/out/expenses/${ex.body.id}`, token)).status).toBe(404);
   });
 
+  it("connects a hosted assistant (like Grok) that registers itself and asks for no BillingEase scopes", async () => {
+    const { api } = await signUpWithBusiness(t.app, "uk");
+    const redirect = "https://assistant.example/connectors/oauth/callback";
+    const reg = await call("POST", "/oauth/register", null, { client_name: "Grok", redirect_uris: [redirect], grant_types: ["authorization_code", "refresh_token"], token_endpoint_auth_method: "none" });
+    expect(reg.status).toBe(201);
+    const v = verifier();
+    const params = { response_type: "code", client_id: reg.body.client_id, redirect_uri: redirect, code_challenge: challengeOf(v), code_challenge_method: "S256", state: "g1", scope: "openid offline_access", resource: `${APP}/mcp` };
+    const check = await api.post("/oauth/authorize/check", params);
+    expect(check.body).toMatchObject({ errorRedirect: null, scopes: ["books:read", "books:propose", "books:write"] });
+    // The consent screen leaves writing unticked: the person allows read and propose.
+    const decided = await api.post("/oauth/authorize/decide", { ...params, allow: true, grant: ["books:read", "books:propose"] });
+    const code = new URL(decided.body.redirect).searchParams.get("code")!;
+    const tokens = await form("/oauth/token", { grant_type: "authorization_code", code, client_id: reg.body.client_id, redirect_uri: redirect, code_verifier: v, resource: `${APP}/mcp` });
+    expect(tokens.body.scope).toBe("books:read books:propose");
+    // Resending its first scopes (or all of ours) on refresh keeps what was granted, never more.
+    const r1 = await form("/oauth/token", { grant_type: "refresh_token", refresh_token: tokens.body.refresh_token, client_id: reg.body.client_id, scope: "openid offline_access" });
+    expect(r1.body.scope).toBe("books:read books:propose");
+    const r2 = await form("/oauth/token", { grant_type: "refresh_token", refresh_token: r1.body.refresh_token, client_id: reg.body.client_id, scope: "books:read books:write" });
+    expect(r2.body.scope).toBe("books:read");
+    const tools = (await mcpCall(r2.body.access_token, "tools/list")).result.tools.map((x: { name: string }) => x.name);
+    expect(tools).toContain("list_invoices");
+    expect(tools).not.toContain("create_invoice");
+  });
+
   it("lets the person allow less than the app asked for", async () => {
     const { api } = await signUpWithBusiness(t.app, "uk");
     const reg = await call("POST", "/oauth/register", null, { client_name: "Cautious", redirect_uris: ["http://127.0.0.1:40000/cb"] });

@@ -53,7 +53,7 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
           <legend className="mb-2 text-[15px] font-bold">It will be able to</legend>
           {scopes.map((s) => (
             <label key={s} className="flex cursor-pointer items-start gap-3 rounded-2xl bg-surface px-4 py-3">
-              <input type="checkbox" name="grant" value={s} defaultChecked className="mt-1 size-5 shrink-0 accent-[#18161F]" />
+              <input type="checkbox" name="grant" value={s} defaultChecked={s !== "books:write"} className="mt-1 size-5 shrink-0 accent-[#18161F]" />
               <span className="flex flex-col">
                 <span className="text-[15px] font-semibold">{SCOPES[s].label}</span>
                 <span className="text-sm text-ink2">{SCOPES[s].detail}</span>
@@ -61,8 +61,8 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
             </label>
           ))}
           <p className="text-sm text-ink2">
-            Untick anything you&apos;d rather it didn&apos;t do.{" "}
-            {scopes.includes("books:write") ? "With “Create, change and send records” it changes your books straight away, so only allow it for an app you trust." : "It can't change your books itself."}{" "}
+            Tick only what you want it to do.{" "}
+            {scopes.includes("books:write") ? "“Create, change and send records” starts unticked: with it, the app changes your books straight away, so only tick it for an app you trust." : "It can't change your books itself."}{" "}
             It can never delete anything, and it acts as you, {me.user.name}, with your role. You can disconnect it any time in Settings → Apps and API.
           </p>
         </fieldset>

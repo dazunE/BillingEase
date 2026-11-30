@@ -111,7 +111,7 @@ test("an assistant allowed to write makes, sends and downloads an invoice; the p
   })).json();
   await context.addCookies([{ name: "be_session", value: signUp.token, url: WEB }]);
 
-  // The consent screen: everything is ticked; untick writing and it only gets the rest.
+  // The consent screen: writing starts unticked, so allowing as it stands gives the rest.
   const reg = await (await request.post(`${WEB}/oauth/register`, { data: { client_name: "Careful Assistant", redirect_uris: ["http://127.0.0.1:47124/callback"] } })).json();
   const verifier = randomBytes(32).toString("base64url");
   const authorize = new URL(`${WEB}/oauth/authorize`);
@@ -125,8 +125,8 @@ test("an assistant allowed to write makes, sends and downloads an invoice; the p
   });
   await page.goto(authorize.toString());
   const write = page.getByRole("checkbox", { name: /Create, change and send records/ });
-  await expect(write).toBeChecked();
-  await write.uncheck();
+  await expect(write).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /Read your books/ })).toBeChecked();
   await page.getByRole("button", { name: "Allow", exact: true }).click();
   await expect.poll(() => callback).toContain("code=");
   const granted = await (await request.post(`${WEB}/oauth/token`, {
