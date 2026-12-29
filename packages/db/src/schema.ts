@@ -193,6 +193,9 @@ export const businesses = pgTable(
     titleStyle: text("title_style").$type<"tax" | "plain">().notNull().default("tax"),
     // Optional settings that don't need their own column (WhatsApp reminders, invoice language, ...).
     settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
+    // The secret part of the business's address for forwarded payment emails (pay-<token>@...).
+    // Its own column, not a setting, so it is unique and only the close settings can change it.
+    inboundToken: text("inbound_token").unique(),
     // Closed by the owner: read-only and exportable until purgeAfter, then everything is deleted.
     closedAt: timestamp("closed_at", { withTimezone: true }),
     closedBy: uuid("closed_by").references(() => users.id, { onDelete: "set null" }),
@@ -557,6 +560,8 @@ export const customers = pgTable(
     notes: text("notes"),
     // The currency new quotes and invoices for this customer start in. Null: the home currency.
     currency: text("currency"),
+    // Names this customer's payments arrive under ("KANDYAN SPICE PVT"), learned from approved matches.
+    payerNames: text("payer_names").array().notNull().default(sql`'{}'::text[]`),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
@@ -970,7 +975,7 @@ export const attachments = pgTable(
   {
     id: id(),
     businessId: businessId(),
-    ownerType: text("owner_type").$type<"expense" | "bill" | "invoice" | "business" | "capture" | "statement">().notNull(),
+    ownerType: text("owner_type").$type<"expense" | "bill" | "invoice" | "business" | "capture" | "statement" | "inbound_email" | "close">().notNull(),
     ownerId: uuid("owner_id").notNull(),
     storageKey: text("storage_key").notNull(),
     filename: text("filename").notNull(),
@@ -1031,6 +1036,10 @@ export const outboxEmails = pgTable(
     // The invoice or quote attached as a PDF, if any.
     attachInvoiceId: uuid("attach_invoice_id").references(() => invoices.id, { onDelete: "set null" }),
     attachQuoteId: uuid("attach_quote_id").references(() => quotes.id, { onDelete: "set null" }),
+    // Any other stored file attached (a close's CSV): its storage key, name and type.
+    attachmentKey: text("attachment_key"),
+    attachmentName: text("attachment_name"),
+    attachmentMime: text("attachment_mime"),
     // kept = stored only (no email provider set up); queued → sending → sent | failed
     status: text("status").$type<OutboxStatus>().notNull().default("queued"),
     error: text("error"),
@@ -1471,4 +1480,155 @@ export const apiUsageDaily = pgTable(
     calls: integer("calls").notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.businessId, t.day] })],
+);
+
+// ---------------------------------------------------------------------------
+// Monthly close: forwarded payment emails, the payments read from them, and each month's close
+
+export type InboundEmailStatus = "received" | "read" | "ignored" | "failed";
+export type SenderCheck = "verified" | "unverified";
+
+/**
+ * An email forwarded to the business's payment address (bill.com, bank, Stripe, PayPal...).
+ * The raw message is kept as an attachment: it is the evidence for any payment read from it.
+ */
+export const inboundEmails = pgTable(
+  "inbound_emails",
+  {
+    id: id(),
+    businessId: businessId(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    // The Message-ID header, so the same email forwarded twice is kept once.
+    messageId: text("message_id"),
+    // Who forwarded it (an address on the business's verified list, if all is well) and who wrote it.
+    forwardedBy: text("forwarded_by"),
+    originalFrom: text("original_from"),
+    subject: text("subject").notNull().default(""),
+    // The Date header, when it could be read.
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    bodyText: text("body_text").notNull().default(""),
+    attachmentId: uuid("attachment_id").references(() => attachments.id, { onDelete: "set null" }),
+    senderCheck: text("sender_check").$type<SenderCheck>().notNull(),
+    // Why the sender check came out as it did, in words for the owner.
+    senderNote: text("sender_note"),
+    status: text("status").$type<InboundEmailStatus>().notNull().default("received"),
+    // Why it was ignored or failed: forwarding_confirmation, possible_fraud, not_a_payment...
+    reason: text("reason"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("inbound_emails_business").on(t.businessId, t.receivedAt),
+    uniqueIndex("inbound_emails_message").on(t.businessId, t.messageId).where(sql`${t.messageId} is not null`),
+    check("inbound_emails_status", sql`${t.status} in ('received','read','ignored','failed')`),
+    check("inbound_emails_sender_check", sql`${t.senderCheck} in ('verified','unverified')`),
+  ],
+);
+
+export type PaymentSource = "billcom" | "bank" | "stripe" | "paypal" | "other";
+export type PaymentEventKind = "initiated" | "received" | "failed" | "refunded";
+
+/** One fact read from one email: "bill.com: Acme initiated a payment of $1,200". */
+export const paymentEvents = pgTable(
+  "payment_events",
+  {
+    id: id(),
+    businessId: businessId(),
+    inboundEmailId: uuid("inbound_email_id").notNull().references(() => inboundEmails.id, { onDelete: "cascade" }),
+    noticeId: uuid("notice_id").references(() => paymentNotices.id, { onDelete: "set null" }),
+    source: text("source").$type<PaymentSource>().notNull(),
+    event: text("event").$type<PaymentEventKind>().notNull(),
+    // In `currency`'s minor units, as the email states it.
+    amount: money("amount").notNull(),
+    currency: text("currency").notNull(),
+    payerName: text("payer_name"),
+    reference: text("reference"),
+    occurredOn: date("occurred_on").notNull(),
+    // Read by our own code for a known sender, or by the model.
+    readBy: text("read_by").$type<"rules" | "model">().notNull(),
+    // 0–100
+    confidence: integer("confidence").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("payment_events_business").on(t.businessId, t.occurredOn),
+    index("payment_events_notice").on(t.noticeId),
+    check("payment_events_source", sql`${t.source} in ('billcom','bank','stripe','paypal','other')`),
+    check("payment_events_event", sql`${t.event} in ('initiated','received','failed','refunded')`),
+    check("payment_events_read_by", sql`${t.readBy} in ('rules','model')`),
+    check("payment_events_amount", sql`${t.amount} > 0`),
+    check("payment_events_confidence", sql`${t.confidence} between 0 and 100`),
+  ],
+);
+
+export type NoticeStatus = "pending" | "received" | "reversed";
+export type NoticeMatch = "unmatched" | "proposed" | "matched" | "dismissed";
+export type NoticeGuess = { invoiceId: string; score: number };
+
+/**
+ * One real movement of money, grouped from the events about it (bill.com's "initiated" and
+ * "received" and the bank credit). Becomes a payment on an invoice when a person approves it.
+ */
+export const paymentNotices = pgTable(
+  "payment_notices",
+  {
+    id: id(),
+    businessId: businessId(),
+    customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
+    // In `currency`: what the payer sent.
+    amount: money("amount").notNull(),
+    currency: text("currency").notNull(),
+    // What reached the bank in the home currency, when a bank email says.
+    homeAmount: money("home_amount"),
+    payerName: text("payer_name"),
+    reference: text("reference"),
+    receivedOn: date("received_on").notNull(),
+    status: text("status").$type<NoticeStatus>().notNull().default("pending"),
+    matchStatus: text("match_status").$type<NoticeMatch>().notNull().default("unmatched"),
+    receiptId: uuid("receipt_id").references(() => receipts.id, { onDelete: "set null" }),
+    proposalId: uuid("proposal_id").references(() => proposals.id, { onDelete: "set null" }),
+    bestGuesses: jsonb("best_guesses").$type<NoticeGuess[]>().notNull().default([]),
+    note: text("note"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("payment_notices_business").on(t.businessId, t.receivedOn),
+    check("payment_notices_status", sql`${t.status} in ('pending','received','reversed')`),
+    check("payment_notices_match", sql`${t.matchStatus} in ('unmatched','proposed','matched','dismissed')`),
+    check("payment_notices_amount", sql`${t.amount} > 0 and (${t.homeAmount} is null or ${t.homeAmount} > 0)`),
+  ],
+);
+
+export type CloseStatus = "open" | "in_review" | "closed";
+
+/**
+ * One month's close. Closing freezes its figures (totals) and what it counted; it doesn't lock
+ * the ledger (that's locked_periods, for filed quarters and years). A closed row never changes.
+ */
+export const closePeriods = pgTable(
+  "close_periods",
+  {
+    id: id(),
+    businessId: businessId(),
+    fromDate: date("from_date").notNull(),
+    toDate: date("to_date").notNull(),
+    status: text("status").$type<CloseStatus>().notNull().default("open"),
+    mode: text("mode").$type<"approve" | "auto">().notNull().default("approve"),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    closedBy: uuid("closed_by").references(() => users.id, { onDelete: "set null" }),
+    totals: jsonb("totals").$type<Record<string, unknown>>(),
+    // The receipts, invoices and notices the closed pack counted, to find later changes.
+    counted: jsonb("counted").$type<Record<string, unknown>>(),
+    csvAttachmentId: uuid("csv_attachment_id").references(() => attachments.id, { onDelete: "set null" }),
+    emailId: uuid("email_id").references(() => outboxEmails.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("close_periods_month").on(t.businessId, t.fromDate),
+    check("close_periods_status", sql`${t.status} in ('open','in_review','closed')`),
+    check("close_periods_mode", sql`${t.mode} in ('approve','auto')`),
+    check("close_periods_range", sql`${t.fromDate} <= ${t.toDate}`),
+    check("close_periods_closed", sql`(${t.status} = 'closed') = (${t.closedAt} is not null)`),
+  ],
 );

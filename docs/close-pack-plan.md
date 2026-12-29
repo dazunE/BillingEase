@@ -26,9 +26,11 @@ Gmail / bank ──forward──▶ Postmark inbound ──webhook──▶ web 
 
 Each step can be merged on its own and keeps the tests green. Estimates are working days for one person who knows the codebase.
 
-### 1. Schema and settings (1 day)
+### 1. Schema and settings (1 day) — done
 
 `packages/db/src/schema.ts` and migration `0020_close_pack.sql`:
+
+**As built:** the token is a column, `businesses.inbound_token` (unique), not a setting, so `PATCH /business` can't set it; `settings.close` is stripped from `/business` both ways. Reading the queued emails waits for step 4: jobs on the `inbound` queue stay queued until a handler is registered.
 
 - `inbound_emails`, `payment_events`, `payment_notices`, `close_periods`, as in the spec's data model, each with `business_id`, indexes on `(business_id, created_at)` and checks on every status.
 - `payment_events.notice_id`, `payment_notices.receipt_id` and `proposal_id`: nullable, so a notice can exist before it's matched.
@@ -47,7 +49,7 @@ Purge: add the new tables and the `inbound_email` and `close` files to `services
 
 `services/email.ts`: `OutgoingEmail` gains `attachment?: { key, filename, mime }`. `deliver` reads it from `Storage` next to the invoice and quote PDFs. Test: a queued email with a CSV attachment reaches the fake transport with the right bytes.
 
-### 3. Inbound email (3 days)
+### 3. Inbound email (3 days) — done
 
 The largest new piece. It assumes Postmark inbound (spec, open question 7).
 

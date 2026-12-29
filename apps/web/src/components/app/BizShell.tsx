@@ -4,7 +4,7 @@ import { AppCrumbs } from "@/components/app/AppCrumbs";
 import { cx, Icon } from "@/components/ui";
 import { requireBusiness } from "@/lib/session";
 
-export type BizPage = "business" | "branding" | "people" | "security" | "ai" | "apps";
+export type BizPage = "business" | "branding" | "people" | "security" | "ai" | "apps" | "close";
 
 const I = {
   business: "M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6",
@@ -13,6 +13,7 @@ const I = {
   security: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4",
   ai: "M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z",
   apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 17h6M17 14v6",
+  close: "M3 6h18v12H3zM3 7l9 6 9-6",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
   help: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01",
 };
@@ -24,6 +25,7 @@ const LABEL: Record<BizPage, string> = {
   security: "Security and data",
   ai: "AI and agents",
   apps: "Apps and API",
+  close: "Payment emails",
 };
 
 /**
@@ -42,6 +44,7 @@ export async function BizShell({ here, sub, children }: { here: BizPage; sub?: s
     { key: "security", hint: "Sign-in, import, export", href: "/app/settings/security" },
     { key: "ai", hint: "Costs, caps and what ran", href: "/app/settings/ai" },
     { key: "apps", hint: "AI assistants and your software", href: "/app/settings/apps" },
+    ...(b.role === "admin" ? [] : [{ key: "close" as const, hint: "Forwarding for the monthly close", href: "/app/settings/close" }]),
   ];
   return (
     <>

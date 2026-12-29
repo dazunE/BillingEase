@@ -3,6 +3,7 @@ import { agentRoutes } from "./agents";
 import { askRoutes } from "./ask";
 import { captureRoutes } from "./capture";
 import { statementRoutes } from "./statements";
+import { closeRoutes } from "./close";
 import { authRoutes } from "./auth";
 import { businessRoutes } from "./business";
 import { comingInRoutes } from "./coming-in";
@@ -29,6 +30,7 @@ export async function registerRoutes(app: FastifyInstance) {
   await agentRoutes(app);
   await captureRoutes(app);
   await statementRoutes(app);
+  await closeRoutes(app);
   // Last: the public API runs the handlers registered above.
   await publicRoutes(app);
 }

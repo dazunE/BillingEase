@@ -95,6 +95,7 @@ export function BottomIsland({ country, vatRegistered, ssclRegistered = false, l
       { href: "/app/settings/security", label: "Security and data", match: ["/app/settings/sign-in"] },
       { href: "/app/settings/ai", label: "AI and agents" },
       { href: "/app/settings/apps", label: "Apps and API" },
+      { href: "/app/settings/close", label: "Payment emails" },
     ],
   };
 

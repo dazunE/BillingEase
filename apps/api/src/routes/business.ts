@@ -17,7 +17,9 @@ export const PURGE_DAYS = 30;
 
 export function businessOut(b: BusinessRow, role: Role) {
   // The storage key stays private; the page only needs to know there is a logo, and when it changed.
-  return { ...b, role, closedAt: b.closedAt?.toISOString() ?? null, purgeAfter: b.purgeAfter?.toISOString() ?? null, hasLogo: !!b.logoKey, logoVersion: b.logoKey ? b.logoKey.slice(-12).replace(/\W/g, "") : null };
+  // The close settings (verified senders, codes waiting) have their own endpoints and stay out.
+  const { close: _close, ...settings } = b.settings;
+  return { ...b, settings, role, closedAt: b.closedAt?.toISOString() ?? null, purgeAfter: b.purgeAfter?.toISOString() ?? null, hasLogo: !!b.logoKey, logoVersion: b.logoKey ? b.logoKey.slice(-12).replace(/\W/g, "") : null };
 }
 
 /** PNG or JPEG, from the first bytes: the only image types a PDF can carry as they are. */
@@ -104,7 +106,11 @@ export async function businessRoutes(app: FastifyInstance) {
     if (next.kind) {
       if (!KINDS_BY_COUNTRY[b.country].includes(next.kind)) throw badRequest("Pick a business type for this country.", { kind: "Not for this country" });
     }
-    if (next.settings) next.settings = { ...b.settings, ...next.settings };
+    // The close settings change only through /close/*, where senders are verified.
+    if (next.settings) {
+      const { close: _close, ...rest } = next.settings;
+      next.settings = { ...b.settings, ...rest };
+    }
     const [row] = await ctx.db.update(businesses).set({ ...next, updatedAt: new Date() }).where(eq(businesses.id, b.id)).returning();
     await logActivity(ctx.db, b.id, "Business details updated", { actorId: ctx.user.id });
     return businessOut(row, ctx.role);

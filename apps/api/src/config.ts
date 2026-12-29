@@ -46,6 +46,11 @@ export type Config = {
    * can't be reached, people type the rate themselves.
    */
   fx: { enabled: boolean };
+  /**
+   * Payment emails forwarded to pay-<token>@<domain>, posted to /inbound/postmark by Postmark's
+   * inbound webhook (URL with basic auth: postmark:<secret>@). Null until both are set.
+   */
+  inbound: { domain: string; webhookSecret: string } | null;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -90,6 +95,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     google: env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : null,
     api: { dailyQuota: Number(env.API_DAILY_QUOTA ?? 5000), perMinute: Number(env.API_RATE_PER_MINUTE ?? 120) },
     fx: { enabled: env.FX_RATES !== "off" && mode !== "test" },
+    inbound: env.INBOUND_DOMAIN && env.INBOUND_WEBHOOK_SECRET
+      ? { domain: env.INBOUND_DOMAIN.trim().toLowerCase(), webhookSecret: env.INBOUND_WEBHOOK_SECRET }
+      : null,
   };
 }
 
